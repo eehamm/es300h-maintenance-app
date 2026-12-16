@@ -1,0 +1,266 @@
+from datetime import date
+import gspread
+import pandas as pd
+import streamlit as st
+from google.oauth2.service_account import Credentials
+
+st.set_page_config(page_title="ES300h 정비·관리 로그", layout="wide")
+
+SCOPES = [
+    "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/drive",
+]
+
+DEFAULT_ITEMS = [
+    ["ENG_OIL", "동력·엔진", "엔진오일 & 오일필터", 5000, 6, 0, "2026-03-01", "실사용 기준 설정"],
+    ["AIR_CLEANER", "동력·엔진", "에어클리너(흡기 필터)", 20000, 24, 0, "2026-03-01", ""],
+    ["COOLANT_CHK", "동력·엔진", "냉각수(엔진/인버터) 점검", 10000, 12, 0, "2026-03-01", ""],
+    ["HV_INTAKE", "하이브리드·전장", "하이브리드 배터리 냉각 흡입구/필터 청소", 10000, 12, 0, "2026-03-01", "실내 통풍구 먼지 확인"],
+    ["AUX_BAT", "하이브리드·전장", "12V 보조배터리 상태 점검", 10000, 12, 0, "2026-03-01", ""],
+    ["ELEC_WARN", "하이브리드·전장", "경고등·전장·램프 점검", 10000, 12, 0, "2026-03-01", ""],
+    ["TIRE_ROT", "제동·주행·하부", "타이어 위치 교환 및 공기압·마모 점검", 10000, 12, 0, "2026-03-01", "TPWS 초기화 병행"],
+    ["BRAKE_CHK", "제동·주행·하부", "브레이크 패드 및 브레이크액 점검", 10000, 12, 0, "2026-03-01", "회생제동 병행 차량"],
+    ["UNDERBODY", "제동·주행·하부", "하부·서스펜션·차체 점검", 10000, 12, 0, "2026-03-01", ""],
+    ["CABIN_FLT", "공조·시야·소모품", "캐빈 에어컨 필터", 15000, 12, 0, "2026-03-01", ""],
+    ["WIPER_BLD", "공조·시야·소모품", "와이퍼 블레이드", 10000, 12, 0, "2026-03-01", ""],
+    ["WASHER_FLD", "공조·시야·소모품", "워셔액 보충", 5000, 6, 0, "2026-03-01", ""],
+]
+
+ITEM_HEADERS = [
+    "item_id",
+    "category",
+    "item_name",
+    "interval_km",
+    "interval_months",
+    "last_km",
+    "last_date",
+    "note",
+]
+
+HISTORY_HEADERS = [
+    "log_id",
+    "date",
+    "odometer_km",
+    "category",
+    "item_name",
+    "action_type",
+    "cost",
+    "memo",
+]
+
+
+@st.cache_resource
+def get_spreadsheet():
+    creds = Credentials.from_service_account_info(
+        st.secrets["gcp_service_account"], scopes=SCOPES
+    )
+    client = gspread.authorize(creds)
+    sheet_id = st.secrets["sheets"]["spreadsheet_id"]
+    return client.open_by_key(sheet_id)
+
+
+def ensure_sheet(sh, title: str, headers: list[str], seed_rows: list[list] | None = None):
+    try:
+        ws = sh.worksheet(title)
+    except gspread.WorksheetNotFound:
+        ws = sh.add_worksheet(title=title, rows=200, cols=max(10, len(headers)))
+        ws.append_row(headers)
+        if seed_rows:
+            ws.append_rows(seed_rows)
+    values = ws.get_all_values()
+    if not values:
+        ws.append_row(headers)
+        if seed_rows:
+            ws.append_rows(seed_rows)
+    return ws
+
+
+def load_data():
+    sh = get_spreadsheet()
+    ws_items = ensure_sheet(sh, "items", ITEM_HEADERS, DEFAULT_ITEMS)
+    ws_hist = ensure_sheet(sh, "history", HISTORY_HEADERS, None)
+
+    items_df = pd.DataFrame(ws_items.get_all_records())
+    hist_df = pd.DataFrame(ws_hist.get_all_records())
+
+    if items_df.empty:
+        items_df = pd.DataFrame(DEFAULT_ITEMS, columns=ITEM_HEADERS)
+
+    for col in ["interval_km", "interval_months", "last_km"]:
+        items_df[col] = pd.to_numeric(items_df[col], errors="coerce").fillna(0).astype(int)
+
+    if not hist_df.empty:
+        hist_df["odometer_km"] = pd.to_numeric(hist_df["odometer_km"], errors="coerce").fillna(0).astype(int)
+        hist_df["cost"] = pd.to_numeric(hist_df["cost"], errors="coerce").fillna(0).astype(int)
+
+    return ws_items, ws_hist, items_df, hist_df
+
+
+def build_status_df(items_df: pd.DataFrame, current_km: int) -> pd.DataFrame:
+    rows = []
+    for _, r in items_df.iterrows():
+        interval = int(r["interval_km"])
+        last_km = int(r["last_km"])
+        elapsed = max(0, current_km - last_km)
+        remaining = interval - elapsed if interval > 0 else 999999
+
+        if interval <= 0:
+            status = "기준 미설정"
+        elif remaining < 0:
+            status = "초과"
+        elif remaining <= 500:
+            status = "임박"
+        else:
+            status = "양호"
+
+        rows.append(
+            {
+                "카테고리": r["category"],
+                "항목": r["item_name"],
+                "상태": status,
+                "기준(km)": interval,
+                "마지막(km)": last_km,
+                "경과(km)": elapsed,
+                "남은/초과(km)": remaining,
+                "마지막 일자": r["last_date"],
+                "메모": r["note"],
+            }
+        )
+    df = pd.DataFrame(rows)
+    priority = {"초과": 0, "임박": 1, "양호": 2, "기준 미설정": 3}
+    df["_ord"] = df["상태"].map(priority)
+    df = df.sort_values(["_ord", "남은/초과(km)"]).drop(columns=["_ord"])
+    return df
+
+
+st.title("2026 렉서스 ES300h 정비·관리 대시보드")
+
+try:
+    ws_items, ws_hist, items_df, hist_df = load_data()
+except Exception as e:
+    st.error(f"Google Sheets 연결을 확인해 주세요: {e}")
+    st.stop()
+
+max_hist_km = int(hist_df["odometer_km"].max()) if not hist_df.empty else 0
+max_last_km = int(items_df["last_km"].max()) if not items_df.empty else 0
+default_current_km = max(max_hist_km, max_last_km, 0)
+
+c_top1, c_top2 = st.columns([1, 2])
+with c_top1:
+    current_km = st.number_input(
+        "현재 누적 주행거리(km)",
+        min_value=0,
+        max_value=999999,
+        value=default_current_km,
+        step=50,
+    )
+with c_top2:
+    cat_filter = st.multiselect(
+        "카테고리 필터",
+        options=sorted(items_df["category"].unique().tolist()),
+        default=sorted(items_df["category"].unique().tolist()),
+    )
+
+status_df = build_status_df(items_df, int(current_km))
+if cat_filter:
+    status_df = status_df[status_df["카테고리"].isin(cat_filter)]
+
+over_cnt = int((status_df["상태"] == "초과").sum())
+soon_cnt = int((status_df["상태"] == "임박").sum())
+ok_cnt = int((status_df["상태"] == "양호").sum())
+
+m1, m2, m3, m4 = st.columns(4)
+m1.metric("현재 누적거리", f"{int(current_km):,} km")
+m2.metric("점검·교체 초과", f"{over_cnt}개")
+m3.metric("교체·점검 임박(≤500km)", f"{soon_cnt}개")
+m4.metric("양호", f"{ok_cnt}개")
+
+tab1, tab2, tab3 = st.tabs(["상태 대시보드", "정비·점검 이력 기록", "항목별 기준 관리"])
+
+with tab1:
+    st.dataframe(status_df, use_container_width=True, hide_index=True)
+
+with tab2:
+    st.subheader("새 정비·점검 기록 추가")
+    item_map = {f"[{r['category']}] {r['item_name']}": r for _, r in items_df.iterrows()}
+
+    with st.form("add_history_form", clear_on_submit=True):
+        f1, f2, f3 = st.columns(3)
+        with f1:
+            log_date = st.date_input("작업 일자", value=date.today())
+            selected_label = st.selectbox("항목 선택", list(item_map.keys()))
+        with f2:
+            log_km = st.number_input("작업 시점 누적 km", min_value=0, value=int(current_km), step=10)
+            action_type = st.selectbox("구분", ["교체", "점검", "보충", "청소"])
+        with f3:
+            cost = st.number_input("비용(원)", min_value=0, value=0, step=1000)
+            update_baseline = st.checkbox("항목의 마지막 정비 km·일자도 함께 갱신", value=True)
+
+        memo = st.text_input("메모 (예: 오일 규격, 부품명, 특이사항)")
+        submitted = st.form_submit_button("이력 저장")
+
+        if submitted:
+            target = item_map[selected_label]
+            log_id = f"LOG_{pd.Timestamp.now().strftime('%Y%m%d%H%M%S')}"
+            new_row = [
+                log_id,
+                log_date.isoformat(),
+                int(log_km),
+                target["category"],
+                target["item_name"],
+                action_type,
+                int(cost),
+                memo.strip(),
+            ]
+            ws_hist.append_row(new_row)
+
+            if update_baseline:
+                mask = items_df["item_id"] == target["item_id"]
+                items_df.loc[mask, "last_km"] = int(log_km)
+                items_df.loc[mask, "last_date"] = log_date.isoformat()
+                ws_items.clear()
+                ws_items.append_row(ITEM_HEADERS)
+                ws_items.append_rows(items_df[ITEM_HEADERS].values.tolist())
+
+            st.cache_resource.clear()
+            st.success("정비 이력이 저장되었습니다.")
+            st.rerun()
+
+    st.subheader("누적 정비·점검 이력")
+    if hist_df.empty:
+        st.info("아직 누적된 정비 이력이 없습니다.")
+    else:
+        show_hist = hist_df.sort_values(by=["date", "log_id"], ascending=False)
+        st.dataframe(show_hist, use_container_width=True, hide_index=True)
+
+with tab3:
+    st.subheader("항목별 주기(km) 및 마지막 기록 편집")
+    edited_df = st.data_editor(
+        items_df[ITEM_HEADERS],
+        use_container_width=True,
+        hide_index=True,
+        num_rows="dynamic",
+        column_config={
+            "item_id": st.column_config.TextColumn("ID"),
+            "category": st.column_config.SelectboxColumn(
+                "카테고리",
+                options=["동력·엔진", "하이브리드·전장", "제동·주행·하부", "공조·시야·소모품"],
+            ),
+            "item_name": st.column_config.TextColumn("항목명"),
+            "interval_km": st.column_config.NumberColumn("기준 주기(km)", min_value=0, step=500),
+            "interval_months": st.column_config.NumberColumn("기준(개월)", min_value=0, step=1),
+            "last_km": st.column_config.NumberColumn("마지막(km)", min_value=0, step=100),
+            "last_date": st.column_config.TextColumn("마지막 일자"),
+            "note": st.column_config.TextColumn("메모"),
+        },
+    )
+    if st.button("기준 설정 저장"):
+        clean_df = edited_df.dropna(subset=["item_name"]).copy()
+        for col in ["interval_km", "interval_months", "last_km"]:
+            clean_df[col] = pd.to_numeric(clean_df[col], errors="coerce").fillna(0).astype(int)
+        ws_items.clear()
+        ws_items.append_row(ITEM_HEADERS)
+        ws_items.append_rows(clean_df[ITEM_HEADERS].values.tolist())
+        st.cache_resource.clear()
+        st.success("항목 기준이 Google Sheets에 반영되었습니다.")
+        st.rerun()
