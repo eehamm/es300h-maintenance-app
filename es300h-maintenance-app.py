@@ -273,12 +273,83 @@ with tab2:
             st.success("정비 이력이 저장되었습니다.")
             st.rerun()
 
-    st.subheader("누적 정비·점검 이력")
+st.subheader("누적 정비·점검 이력 (수정 / 삭제 가능)")
     if hist_df.empty:
         st.info("아직 누적된 정비 이력이 없습니다.")
     else:
-        show_hist = hist_df.sort_values(by=["date", "log_id"], ascending=False)
-        st.dataframe(show_hist, use_container_width=True, hide_index=True)
+        editable_hist = hist_df[HISTORY_HEADERS].sort_values(
+            by=["date", "log_id"], ascending=False
+        ).reset_index(drop=True)
+
+        edited_hist = st.data_editor(
+            editable_hist,
+            use_container_width=True,
+            hide_index=True,
+            num_rows="dynamic",
+            key="history_editor",
+            column_config={
+                "log_id": st.column_config.TextColumn("기록 ID", disabled=True),
+                "date": st.column_config.TextColumn("작업 일자 (YYYY-MM-DD)"),
+                "odometer_km": st.column_config.NumberColumn("누적 km", min_value=0, step=10),
+                "category": st.column_config.SelectboxColumn(
+                    "카테고리",
+                    options=["동력·엔진", "하이브리드·전장", "제동·주행·하부", "공조·시야·소모품"],
+                ),
+                "item_name": st.column_config.TextColumn("항목명"),
+                "action_type": st.column_config.SelectboxColumn(
+                    "구분",
+                    options=["교체", "점검", "보충", "청소"],
+                ),
+                "cost": st.column_config.NumberColumn("비용(원)", min_value=0, step=1000),
+                "memo": st.column_config.TextColumn("메모"),
+            },
+        )
+
+        sync_baseline = st.checkbox(
+            "저장 후 각 항목의 '마지막 정비 km·일자'를 남은 이력 기준으로 자동 동기화",
+            value=False,
+        )
+
+        if st.button("이력 변경사항 저장"):
+            cleaned_hist = edited_hist.dropna(subset=["item_name"]).copy()
+            cleaned_hist["item_name"] = cleaned_hist["item_name"].astype(str).str.strip()
+            cleaned_hist = cleaned_hist[cleaned_hist["item_name"] != ""]
+            cleaned_hist["odometer_km"] = (
+                pd.to_numeric(cleaned_hist["odometer_km"], errors="coerce").fillna(0).astype(int)
+            )
+            cleaned_hist["cost"] = (
+                pd.to_numeric(cleaned_hist["cost"], errors="coerce").fillna(0).astype(int)
+            )
+            cleaned_hist["log_id"] = cleaned_hist["log_id"].fillna("").astype(str)
+            missing_id = cleaned_hist["log_id"] == ""
+            if missing_id.any():
+                cleaned_hist.loc[missing_id, "log_id"] = [
+                    f"LOG_{pd.Timestamp.now().strftime('%Y%m%d%H%M%S')}_{i}"
+                    for i in range(missing_id.sum())
+                ]
+
+            ws_hist.clear()
+            ws_hist.append_row(HISTORY_HEADERS)
+            if not cleaned_hist.empty:
+                ws_hist.append_rows(cleaned_hist[HISTORY_HEADERS].values.tolist())
+
+            if sync_baseline and not cleaned_hist.empty:
+                updated_items = items_df.copy()
+                for idx, item_row in updated_items.iterrows():
+                    matched = cleaned_hist[cleaned_hist["item_name"] == item_row["item_name"]]
+                    if not matched.empty:
+                        latest_row = matched.sort_values(
+                            by=["odometer_km", "date"], ascending=[False, False]
+                        ).iloc[0]
+                        updated_items.at[idx, "last_km"] = int(latest_row["odometer_km"])
+                        updated_items.at[idx, "last_date"] = str(latest_row["date"])
+                ws_items.clear()
+                ws_items.append_row(ITEM_HEADERS)
+                ws_items.append_rows(updated_items[ITEM_HEADERS].values.tolist())
+
+            st.cache_resource.clear()
+            st.success("정비 이력 변경사항이 Google Sheets에 저장되었습니다.")
+            st.rerun()
 
 with tab3:
     st.subheader("항목별 주기(km) 및 마지막 기록 편집")
