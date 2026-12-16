@@ -228,50 +228,66 @@ with tab1:
                     st.progress(ratio, text=f"경과 {elapsed:,} / {interval:,} km")
 
 with tab2:
-    st.subheader("새 정비·점검 기록 추가")
+    st.subheader("새 정비·점검 기록 추가 (다중 선택 가능)")
     item_map = {f"[{r['category']}] {r['item_name']}": r for _, r in items_df.iterrows()}
 
     with st.form("add_history_form", clear_on_submit=True):
+        selected_labels = st.multiselect(
+            "항목 선택 (여러 개 동시 선택 가능)",
+            options=list(item_map.keys()),
+            placeholder="예: [동력·엔진] 엔진오일 & 오일필터, [공조·시야·소모품] 워셔액 보충",
+        )
+
         f1, f2, f3 = st.columns(3)
         with f1:
             log_date = st.date_input("작업 일자", value=date.today())
-            selected_label = st.selectbox("항목 선택", list(item_map.keys()))
+            action_type = st.selectbox("구분", ["교체", "점검", "보충", "청소"])
         with f2:
             log_km = st.number_input("작업 시점 누적 km", min_value=0, value=int(current_km), step=10)
-            action_type = st.selectbox("구분", ["교체", "점검", "보충", "청소"])
+            cost = st.number_input("총 비용(원, 첫 항목에 대표 기록)", min_value=0, value=0, step=1000)
         with f3:
-            cost = st.number_input("비용(원)", min_value=0, value=0, step=1000)
-            update_baseline = st.checkbox("항목의 마지막 정비 km·일자도 함께 갱신", value=True)
+            update_baseline = st.checkbox("선택한 항목들의 마지막 정비 km·일자도 함께 갱신", value=True)
+            memo = st.text_input("공통 메모 (예: 정기점검 겸 오일 교체·워셔액 보충)")
 
-        memo = st.text_input("메모 (예: 오일 규격, 부품명, 특이사항)")
-        submitted = st.form_submit_button("이력 저장")
+        submitted = st.form_submit_button("선택 항목 일괄 저장")
 
         if submitted:
-            target = item_map[selected_label]
-            log_id = f"LOG_{pd.Timestamp.now().strftime('%Y%m%d%H%M%S')}"
-            new_row = [
-                log_id,
-                log_date.isoformat(),
-                int(log_km),
-                target["category"],
-                target["item_name"],
-                action_type,
-                int(cost),
-                memo.strip(),
-            ]
-            ws_hist.append_row(new_row)
+            if not selected_labels:
+                st.warning("최소 1개 이상의 항목을 선택해 주세요.")
+            else:
+                base_ts = pd.Timestamp.now().strftime("%Y%m%d%H%M%S")
+                new_rows = []
+                for idx, label in enumerate(selected_labels):
+                    target = item_map[label]
+                    log_id = f"LOG_{base_ts}_{idx + 1}"
+                    row_cost = int(cost) if idx == 0 else 0
+                    new_rows.append(
+                        [
+                            log_id,
+                            log_date.isoformat(),
+                            int(log_km),
+                            target["category"],
+                            target["item_name"],
+                            action_type,
+                            row_cost,
+                            memo.strip(),
+                        ]
+                    )
+                    if update_baseline:
+                        mask = items_df["item_id"] == target["item_id"]
+                        items_df.loc[mask, "last_km"] = int(log_km)
+                        items_df.loc[mask, "last_date"] = log_date.isoformat()
 
-            if update_baseline:
-                mask = items_df["item_id"] == target["item_id"]
-                items_df.loc[mask, "last_km"] = int(log_km)
-                items_df.loc[mask, "last_date"] = log_date.isoformat()
-                ws_items.clear()
-                ws_items.append_row(ITEM_HEADERS)
-                ws_items.append_rows(items_df[ITEM_HEADERS].values.tolist())
+                ws_hist.append_rows(new_rows)
 
-            st.cache_resource.clear()
-            st.success("정비 이력이 저장되었습니다.")
-            st.rerun()
+                if update_baseline:
+                    ws_items.clear()
+                    ws_items.append_row(ITEM_HEADERS)
+                    ws_items.append_rows(items_df[ITEM_HEADERS].values.tolist())
+
+                st.cache_resource.clear()
+                st.success(f"{len(selected_labels)}개 항목의 정비 이력이 한 번에 저장되었습니다.")
+                st.rerun()
 
     st.subheader("누적 정비·점검 이력 (수정 / 삭제 가능)")
     if hist_df.empty:
@@ -325,62 +341,4 @@ with tab2:
             cleaned_hist["log_id"] = cleaned_hist["log_id"].fillna("").astype(str)
             missing_id = cleaned_hist["log_id"] == ""
             if missing_id.any():
-                cleaned_hist.loc[missing_id, "log_id"] = [
-                    f"LOG_{pd.Timestamp.now().strftime('%Y%m%d%H%M%S')}_{i}"
-                    for i in range(missing_id.sum())
-                ]
-
-            ws_hist.clear()
-            ws_hist.append_row(HISTORY_HEADERS)
-            if not cleaned_hist.empty:
-                ws_hist.append_rows(cleaned_hist[HISTORY_HEADERS].values.tolist())
-
-            if sync_baseline and not cleaned_hist.empty:
-                updated_items = items_df.copy()
-                for idx, item_row in updated_items.iterrows():
-                    matched = cleaned_hist[cleaned_hist["item_name"] == item_row["item_name"]]
-                    if not matched.empty:
-                        latest_row = matched.sort_values(
-                            by=["odometer_km", "date"], ascending=[False, False]
-                        ).iloc[0]
-                        updated_items.at[idx, "last_km"] = int(latest_row["odometer_km"])
-                        updated_items.at[idx, "last_date"] = str(latest_row["date"])
-                ws_items.clear()
-                ws_items.append_row(ITEM_HEADERS)
-                ws_items.append_rows(updated_items[ITEM_HEADERS].values.tolist())
-
-            st.cache_resource.clear()
-            st.success("정비 이력 변경사항이 Google Sheets에 저장되었습니다.")
-            st.rerun()
-
-with tab3:
-    st.subheader("항목별 주기(km) 및 마지막 기록 편집")
-    edited_df = st.data_editor(
-        items_df[ITEM_HEADERS],
-        use_container_width=True,
-        hide_index=True,
-        num_rows="dynamic",
-        column_config={
-            "item_id": st.column_config.TextColumn("ID"),
-            "category": st.column_config.SelectboxColumn(
-                "카테고리",
-                options=["동력·엔진", "하이브리드·전장", "제동·주행·하부", "공조·시야·소모품"],
-            ),
-            "item_name": st.column_config.TextColumn("항목명"),
-            "interval_km": st.column_config.NumberColumn("기준 주기(km)", min_value=0, step=500),
-            "interval_months": st.column_config.NumberColumn("기준(개월)", min_value=0, step=1),
-            "last_km": st.column_config.NumberColumn("마지막(km)", min_value=0, step=100),
-            "last_date": st.column_config.TextColumn("마지막 일자"),
-            "note": st.column_config.TextColumn("메모"),
-        },
-    )
-    if st.button("기준 설정 저장"):
-        clean_df = edited_df.dropna(subset=["item_name"]).copy()
-        for col in ["interval_km", "interval_months", "last_km"]:
-            clean_df[col] = pd.to_numeric(clean_df[col], errors="coerce").fillna(0).astype(int)
-        ws_items.clear()
-        ws_items.append_row(ITEM_HEADERS)
-        ws_items.append_rows(clean_df[ITEM_HEADERS].values.tolist())
-        st.cache_resource.clear()
-        st.success("항목 기준이 Google Sheets에 반영되었습니다.")
-        st.rerun()
+                cleaned
