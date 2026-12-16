@@ -1,9 +1,18 @@
+# 시크릿 및 서비스 계정 키 파일
 .streamlit/secrets.toml
+*.json
+.env
+.env.*
+
+# 로컬 데이터 및 캐시
 data/
 __pycache__/
-.venv/camera-settings-sheet-0c521914d118.json
-Git-2.56.1.2-64-bit.exe
-.streamlit/secrets.toml
-camera-settings-sheet-0c521914d118.json
-Git-2.56.1.2-64-bit.exe
-.streamlit/secrets.toml
+*.py[cod]
+*$py.class
+
+# 가상환경 및 로컬 설치 파일
+.venv/
+venv/
+*.exe
+*.msi
+*.zip
