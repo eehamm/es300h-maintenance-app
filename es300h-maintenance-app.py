@@ -11,6 +11,8 @@ SCOPES = [
     "https://www.googleapis.com/auth/drive",
 ]
 
+CATEGORIES = ["동력·엔진", "하이브리드·전장", "제동·주행·하부", "공조·시야·소모품"]
+
 DEFAULT_ITEMS = [
     ["ENG_OIL", "동력·엔진", "엔진오일 & 오일필터", 5000, 6, 0, "2026-03-01", "실사용 기준 설정"],
     ["AIR_CLEANER", "동력·엔진", "에어클리너(흡기 필터)", 20000, 24, 0, "2026-03-01", ""],
@@ -47,6 +49,20 @@ HISTORY_HEADERS = [
     "cost",
     "memo",
 ]
+
+
+def fmt_km(val) -> str:
+    try:
+        return f"{int(val):,} km"
+    except (ValueError, TypeError):
+        return "0 km"
+
+
+def fmt_won(val) -> str:
+    try:
+        return f"{int(val):,}원"
+    except (ValueError, TypeError):
+        return "0원"
 
 
 @st.cache_resource
@@ -125,10 +141,14 @@ def build_status_df(items_df: pd.DataFrame, current_km: int) -> pd.DataFrame:
                 "카테고리": r["category"],
                 "항목": r["item_name"],
                 "상태": status,
-                "기준(km)": interval,
-                "마지막(km)": last_km,
-                "경과(km)": elapsed,
-                "남은/초과(km)": remaining,
+                "기준_km_num": interval,
+                "마지막_km_num": last_km,
+                "경과_km_num": elapsed,
+                "남은_km_num": remaining,
+                "기준(km)": fmt_km(interval),
+                "마지막(km)": fmt_km(last_km),
+                "경과(km)": fmt_km(elapsed),
+                "남은/초과(km)": f"+{abs(remaining):,} km 초과" if remaining < 0 else fmt_km(remaining),
                 "마지막 일자": r["last_date"],
                 "메모": r["note"],
             }
@@ -136,7 +156,7 @@ def build_status_df(items_df: pd.DataFrame, current_km: int) -> pd.DataFrame:
     df = pd.DataFrame(rows)
     priority = {"초과": 0, "임박": 1, "양호": 2, "기준 미설정": 3}
     df["_ord"] = df["상태"].map(priority)
-    df = df.sort_values(["_ord", "남은/초과(km)"]).drop(columns=["_ord"])
+    df = df.sort_values(["_ord", "남은_km_num"]).drop(columns=["_ord"])
     return df
 
 
@@ -164,8 +184,8 @@ with c_top1:
 with c_top2:
     cat_filter = st.multiselect(
         "카테고리 필터",
-        options=sorted(items_df["category"].unique().tolist()),
-        default=sorted(items_df["category"].unique().tolist()),
+        options=CATEGORIES,
+        default=CATEGORIES,
     )
 
 status_df = build_status_df(items_df, int(current_km))
@@ -177,7 +197,7 @@ soon_cnt = int((status_df["상태"] == "임박").sum())
 ok_cnt = int((status_df["상태"] == "양호").sum())
 
 m1, m2, m3, m4 = st.columns(4)
-m1.metric("현재 누적거리", f"{int(current_km):,} km")
+m1.metric("현재 누적거리", fmt_km(current_km))
 m2.metric("점검·교체 초과", f"{over_cnt}개")
 m3.metric("교체·점검 임박(≤500km)", f"{soon_cnt}개")
 m4.metric("양호", f"{ok_cnt}개")
@@ -192,40 +212,55 @@ with tab1:
     )
 
     if view_mode == "표형":
-        st.dataframe(status_df, use_container_width=True, hide_index=True)
+        show_cols = [
+            "카테고리",
+            "항목",
+            "상태",
+            "기준(km)",
+            "마지막(km)",
+            "경과(km)",
+            "남은/초과(km)",
+            "마지막 일자",
+            "메모",
+        ]
+        st.dataframe(status_df[show_cols], use_container_width=True, hide_index=True)
     else:
-        for _, row in status_df.iterrows():
-            interval = int(row["기준(km)"])
-            elapsed = int(row["경과(km)"])
-            remaining = int(row["남은/초과(km)"])
-            status = row["상태"]
+        for cat in CATEGORIES:
+            sub = status_df[status_df["카테고리"] == cat]
+            if sub.empty:
+                continue
+            st.markdown(f"### {cat}")
+            for _, row in sub.iterrows():
+                interval = int(row["기준_km_num"])
+                elapsed = int(row["경과_km_num"])
+                remaining = int(row["남은_km_num"])
+                status = row["상태"]
 
-            if status == "초과":
-                badge = "🔴 초과"
-                ratio = 1.0
-            elif status == "임박":
-                badge = "🟠 임박"
-                ratio = min(1.0, elapsed / interval) if interval > 0 else 0.0
-            elif status == "양호":
-                badge = "🟢 양호"
-                ratio = max(0.0, min(1.0, elapsed / interval)) if interval > 0 else 0.0
-            else:
-                badge = "⚪ 기준 미설정"
-                ratio = 0.0
+                if status == "초과":
+                    badge = "🔴 초과"
+                    ratio = 1.0
+                elif status == "임박":
+                    badge = "🟠 임박"
+                    ratio = min(1.0, elapsed / interval) if interval > 0 else 0.0
+                elif status == "양호":
+                    badge = "🟢 양호"
+                    ratio = max(0.0, min(1.0, elapsed / interval)) if interval > 0 else 0.0
+                else:
+                    badge = "⚪ 기준 미설정"
+                    ratio = 0.0
 
-            with st.container(border=True):
-                c1, c2, c3 = st.columns([3, 2, 2])
-                with c1:
-                    st.markdown(f"**{row['항목']}** · `{row['카테고리']}`")
-                    st.caption(f"마지막: {row['마지막(km)']:,} km ({row['마지막 일자']}) | 기준: {interval:,} km")
-                with c2:
-                    st.markdown(f"**{badge}**")
-                    if remaining < 0:
-                        st.caption(f"{abs(remaining):,} km 초과")
-                    else:
-                        st.caption(f"남은 거리: {remaining:,} km")
-                with c3:
-                    st.progress(ratio, text=f"경과 {elapsed:,} / {interval:,} km")
+                with st.container(border=True):
+                    c1, c2, c3 = st.columns([3, 2, 2])
+                    with c1:
+                        st.markdown(f"**{row['항목']}**")
+                        st.caption(
+                            f"마지막: {row['마지막(km)']} ({row['마지막 일자']}) | 기준: {row['기준(km)']}"
+                        )
+                    with c2:
+                        st.markdown(f"**{badge}**")
+                        st.caption(f"잔여/초과: {row['남은/초과(km)']}")
+                    with c3:
+                        st.progress(ratio, text=f"경과 {elapsed:,} / {interval:,} km")
 
 with tab2:
     st.subheader("새 정비·점검 기록 추가 (다중 선택 가능)")
@@ -289,10 +324,40 @@ with tab2:
                 st.success(f"{len(selected_labels)}개 항목의 정비 이력이 한 번에 저장되었습니다.")
                 st.rerun()
 
-    st.subheader("누적 정비·점검 이력 (수정 / 삭제 가능)")
+    st.divider()
+    st.subheader("카테고리별 누적 이력 보기 (킬로수 콤마 표기)")
+
     if hist_df.empty:
         st.info("아직 누적된 정비 이력이 없습니다.")
     else:
+        cat_tabs = st.tabs(["전체"] + CATEGORIES)
+        for c_tab, c_name in zip(cat_tabs, ["전체"] + CATEGORIES):
+            with c_tab:
+                sub_hist = (
+                    hist_df.copy()
+                    if c_name == "전체"
+                    else hist_df[hist_df["category"] == c_name].copy()
+                )
+                if sub_hist.empty:
+                    st.caption("해당 카테고리의 기록이 없습니다.")
+                else:
+                    sub_hist = sub_hist.sort_values(by=["date", "odometer_km", "log_id"], ascending=[False, False, False])
+                    pretty_df = pd.DataFrame(
+                        {
+                            "일자": sub_hist["date"],
+                            "누적거리": sub_hist["odometer_km"].map(fmt_km),
+                            "카테고리": sub_hist["category"],
+                            "항목": sub_hist["item_name"],
+                            "구분": sub_hist["action_type"],
+                            "비용": sub_hist["cost"].map(fmt_won),
+                            "메모": sub_hist["memo"],
+                        }
+                    )
+                    st.dataframe(pretty_df, use_container_width=True, hide_index=True)
+
+    st.divider()
+    st.subheader("이력 수정 및 행 삭제")
+    if not hist_df.empty:
         editable_hist = (
             hist_df[HISTORY_HEADERS]
             .sort_values(by=["date", "log_id"], ascending=False)
@@ -309,10 +374,7 @@ with tab2:
                 "log_id": st.column_config.TextColumn("기록 ID", disabled=True),
                 "date": st.column_config.TextColumn("작업 일자 (YYYY-MM-DD)"),
                 "odometer_km": st.column_config.NumberColumn("누적 km", min_value=0, step=10),
-                "category": st.column_config.SelectboxColumn(
-                    "카테고리",
-                    options=["동력·엔진", "하이브리드·전장", "제동·주행·하부", "공조·시야·소모품"],
-                ),
+                "category": st.column_config.SelectboxColumn("카테고리", options=CATEGORIES),
                 "item_name": st.column_config.TextColumn("항목명"),
                 "action_type": st.column_config.SelectboxColumn(
                     "구분",
@@ -341,4 +403,59 @@ with tab2:
             cleaned_hist["log_id"] = cleaned_hist["log_id"].fillna("").astype(str)
             missing_id = cleaned_hist["log_id"] == ""
             if missing_id.any():
-                cleaned
+                cleaned_hist.loc[missing_id, "log_id"] = [
+                    f"LOG_{pd.Timestamp.now().strftime('%Y%m%d%H%M%S')}_{i}"
+                    for i in range(missing_id.sum())
+                ]
+
+            ws_hist.clear()
+            ws_hist.append_row(HISTORY_HEADERS)
+            if not cleaned_hist.empty:
+                ws_hist.append_rows(cleaned_hist[HISTORY_HEADERS].values.tolist())
+
+            if sync_baseline and not cleaned_hist.empty:
+                updated_items = items_df.copy()
+                for idx, item_row in updated_items.iterrows():
+                    matched = cleaned_hist[cleaned_hist["item_name"] == item_row["item_name"]]
+                    if not matched.empty:
+                        latest_row = matched.sort_values(
+                            by=["odometer_km", "date"], ascending=[False, False]
+                        ).iloc[0]
+                        updated_items.at[idx, "last_km"] = int(latest_row["odometer_km"])
+                        updated_items.at[idx, "last_date"] = str(latest_row["date"])
+                ws_items.clear()
+                ws_items.append_row(ITEM_HEADERS)
+                ws_items.append_rows(updated_items[ITEM_HEADERS].values.tolist())
+
+            st.cache_resource.clear()
+            st.success("정비 이력 변경사항이 Google Sheets에 저장되었습니다.")
+            st.rerun()
+
+with tab3:
+    st.subheader("항목별 주기(km) 및 마지막 기록 편집")
+    edited_df = st.data_editor(
+        items_df[ITEM_HEADERS],
+        use_container_width=True,
+        hide_index=True,
+        num_rows="dynamic",
+        column_config={
+            "item_id": st.column_config.TextColumn("ID"),
+            "category": st.column_config.SelectboxColumn("카테고리", options=CATEGORIES),
+            "item_name": st.column_config.TextColumn("항목명"),
+            "interval_km": st.column_config.NumberColumn("기준 주기(km)", min_value=0, step=500),
+            "interval_months": st.column_config.NumberColumn("기준(개월)", min_value=0, step=1),
+            "last_km": st.column_config.NumberColumn("마지막(km)", min_value=0, step=100),
+            "last_date": st.column_config.TextColumn("마지막 일자"),
+            "note": st.column_config.TextColumn("메모"),
+        },
+    )
+    if st.button("기준 설정 저장"):
+        clean_df = edited_df.dropna(subset=["item_name"]).copy()
+        for col in ["interval_km", "interval_months", "last_km"]:
+            clean_df[col] = pd.to_numeric(clean_df[col], errors="coerce").fillna(0).astype(int)
+        ws_items.clear()
+        ws_items.append_row(ITEM_HEADERS)
+        ws_items.append_rows(clean_df[ITEM_HEADERS].values.tolist())
+        st.cache_resource.clear()
+        st.success("항목 기준이 Google Sheets에 반영되었습니다.")
+        st.rerun()
