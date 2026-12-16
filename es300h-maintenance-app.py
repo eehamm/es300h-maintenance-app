@@ -185,7 +185,47 @@ m4.metric("양호", f"{ok_cnt}개")
 tab1, tab2, tab3 = st.tabs(["상태 대시보드", "정비·점검 이력 기록", "항목별 기준 관리"])
 
 with tab1:
-    st.dataframe(status_df, use_container_width=True, hide_index=True)
+    view_mode = st.radio(
+        "보기 방식",
+        ["카드형(추천)", "표형"],
+        horizontal=True,
+    )
+
+    if view_mode == "표형":
+        st.dataframe(status_df, use_container_width=True, hide_index=True)
+    else:
+        for _, row in status_df.iterrows():
+            interval = int(row["기준(km)"])
+            elapsed = int(row["경과(km)"])
+            remaining = int(row["남은/초과(km)"])
+            status = row["상태"]
+
+            if status == "초과":
+                badge = "🔴 초과"
+                ratio = 1.0
+            elif status == "임박":
+                badge = "🟠 임박"
+                ratio = min(1.0, elapsed / interval) if interval > 0 else 0.0
+            elif status == "양호":
+                badge = "🟢 양호"
+                ratio = max(0.0, min(1.0, elapsed / interval)) if interval > 0 else 0.0
+            else:
+                badge = "⚪ 기준 미설정"
+                ratio = 0.0
+
+            with st.container(border=True):
+                c1, c2, c3 = st.columns([3, 2, 2])
+                with c1:
+                    st.markdown(f"**{row['항목']}** · `{row['카테고리']}`")
+                    st.caption(f"마지막: {row['마지막(km)']:,} km ({row['마지막 일자']}) | 기준: {interval:,} km")
+                with c2:
+                    st.markdown(f"**{badge}**")
+                    if remaining < 0:
+                        st.caption(f"{abs(remaining):,} km 초과")
+                    else:
+                        st.caption(f"남은 거리: {remaining:,} km")
+                with c3:
+                    st.progress(ratio, text=f"경과 {elapsed:,} / {interval:,} km")
 
 with tab2:
     st.subheader("새 정비·점검 기록 추가")
