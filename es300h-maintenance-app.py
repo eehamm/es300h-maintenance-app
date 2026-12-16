@@ -273,37 +273,39 @@ with tab2:
             st.success("정비 이력이 저장되었습니다.")
             st.rerun()
 
-st.subheader("누적 정비·점검 이력 (수정 / 삭제 가능)")
-if hist_df.empty:
-    st.info("아직 누적된 정비 이력이 없습니다.")
-else:
-    editable_hist = hist_df[HISTORY_HEADERS].sort_values(
-        by=["date", "log_id"], ascending=False
-     ).reset_index(drop=True)
+    st.subheader("누적 정비·점검 이력 (수정 / 삭제 가능)")
+    if hist_df.empty:
+        st.info("아직 누적된 정비 이력이 없습니다.")
+    else:
+        editable_hist = (
+            hist_df[HISTORY_HEADERS]
+            .sort_values(by=["date", "log_id"], ascending=False)
+            .reset_index(drop=True)
+        )
 
-    edited_hist = st.data_editor(
-        editable_hist,
-        use_container_width=True,
-        hide_index=True,
-        num_rows="dynamic",
-        key="history_editor",
-        column_config={
-            "log_id": st.column_config.TextColumn("기록 ID", disabled=True),
-            "date": st.column_config.TextColumn("작업 일자 (YYYY-MM-DD)"),
-            "odometer_km": st.column_config.NumberColumn("누적 km", min_value=0, step=10),
-            "category": st.column_config.SelectboxColumn(
-                "카테고리",
-                options=["동력·엔진", "하이브리드·전장", "제동·주행·하부", "공조·시야·소모품"],
-             ),
-            "item_name": st.column_config.TextColumn("항목명"),
-            "action_type": st.column_config.SelectboxColumn(
-                "구분",
-                options=["교체", "점검", "보충", "청소"],
-            ),
-            "cost": st.column_config.NumberColumn("비용(원)", min_value=0, step=1000),
-            "memo": st.column_config.TextColumn("메모"),
-         },
-     )
+        edited_hist = st.data_editor(
+            editable_hist,
+            use_container_width=True,
+            hide_index=True,
+            num_rows="dynamic",
+            key="history_editor",
+            column_config={
+                "log_id": st.column_config.TextColumn("기록 ID", disabled=True),
+                "date": st.column_config.TextColumn("작업 일자 (YYYY-MM-DD)"),
+                "odometer_km": st.column_config.NumberColumn("누적 km", min_value=0, step=10),
+                "category": st.column_config.SelectboxColumn(
+                    "카테고리",
+                    options=["동력·엔진", "하이브리드·전장", "제동·주행·하부", "공조·시야·소모품"],
+                ),
+                "item_name": st.column_config.TextColumn("항목명"),
+                "action_type": st.column_config.SelectboxColumn(
+                    "구분",
+                    options=["교체", "점검", "보충", "청소"],
+                ),
+                "cost": st.column_config.NumberColumn("비용(원)", min_value=0, step=1000),
+                "memo": st.column_config.TextColumn("메모"),
+            },
+        )
 
         sync_baseline = st.checkbox(
             "저장 후 각 항목의 '마지막 정비 km·일자'를 남은 이력 기준으로 자동 동기화",
