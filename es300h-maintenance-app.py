@@ -55,8 +55,15 @@ def get_spreadsheet():
         st.secrets["gcp_service_account"], scopes=SCOPES
     )
     client = gspread.authorize(creds)
-    sheet_id = st.secrets["sheets"]["spreadsheet_id"]
-    return client.open_by_key(sheet_id)
+
+    sheets_cfg = st.secrets.get("sheets", {})
+    target = sheets_cfg.get("spreadsheet_id") or sheets_cfg.get("spreadsheet")
+    if not target:
+        raise KeyError("st.secrets['sheets'] 안에 'spreadsheet' 또는 'spreadsheet_id'가 없습니다.")
+
+    if str(target).startswith("http"):
+        return client.open_by_url(target)
+    return client.open_by_key(target)
 
 
 def ensure_sheet(sh, title: str, headers: list[str], seed_rows: list[list] | None = None):
