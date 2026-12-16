@@ -15,7 +15,8 @@ SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
     "https://www.googleapis.com/auth/drive",
 ]
-CATEGORIES = ["동력·엔진", "하이브리드·전장", "제동·주행·하부", "공조·시야·소모품"]
+DEFAULT_CATEGORIES = ["동력·엔진", "하이브리드·전장", "제동·주행·하부", "공조·시야·소모품"]
+NEW_CAT = "➕ 새 카테고리 만들기"
 ACTIONS = ["교체", "점검", "보충", "청소"]
 
 DEFAULT_ITEMS = [
@@ -32,7 +33,8 @@ DEFAULT_ITEMS = [
     ["WIPER_BLD", "공조·시야·소모품", "와이퍼 블레이드", 10000, 12, 0, "2026-03-01", ""],
     ["WASHER_FLD", "공조·시야·소모품", "워셔액 보충", 5000, 6, 0, "2026-03-01", ""],
 ]
-ITEM_HEADERS = ["item_id", "category", "item_name", "interval_km", "interval_months", "last_km", "last_date", "note"]
+ITEM_HEADERS = ["item_id", "category", "item_name", "interval_km", "interval_months", "last_km", "last_date", "note", "active"]
+DEFAULT_ITEMS = [r + ["Y"] for r in DEFAULT_ITEMS]
 HISTORY_HEADERS = ["log_id", "date", "odometer_km", "category", "item_name", "action_type", "cost", "memo"]
 ODO_HEADERS = ["date", "odometer_km"]
 
@@ -123,6 +125,9 @@ def load_data():
     items_df, hist_df, odo_df = pd.DataFrame(items_rec), pd.DataFrame(hist_rec), pd.DataFrame(odo_rec)
     if items_df.empty:
         items_df = pd.DataFrame(DEFAULT_ITEMS, columns=ITEM_HEADERS)
+    if "active" not in items_df.columns:
+        items_df["active"] = "Y"
+    items_df["active"] = items_df["active"].astype(str).str.upper().map(lambda v: "N" if v in ("N", "FALSE", "0") else "Y")
     for c in ["interval_km", "interval_months", "last_km"]:
         items_df[c] = pd.to_numeric(items_df[c], errors="coerce").fillna(0).astype(int)
     if not hist_df.empty:
@@ -175,6 +180,9 @@ def build_status_df(items_df, current_km, use_months=True):
                 "_ratio": ratio,
             }
         )
+    if not rows:
+        return pd.DataFrame(columns=["item_id", "카테고리", "항목", "상태", "상태표시", "사용률", "남은거리",
+                                     "남은기간", "기준", "마지막(km)", "마지막 일자", "메모", "_ratio"])
     df = pd.DataFrame(rows)
     order = {"초과": 0, "임박": 1, "양호": 2, "기준 미설정": 3}
     df["_o"] = df["상태"].map(order)
@@ -218,7 +226,7 @@ def build_docx(current_km, status_df, hist_df) -> bytes:
     if hist_df.empty:
         doc.add_paragraph("아직 기록된 이력이 없습니다.")
     else:
-        for cat in CATEGORIES:
+        for cat in ALL_CATS:
             sub = hist_df[hist_df["category"] == cat].sort_values(["date", "odometer_km"], ascending=False)
             if sub.empty:
                 continue
@@ -244,6 +252,12 @@ except Exception as e:
     st.error(f"Google Sheets 연결을 확인해 주세요: {e}")
     st.stop()
 
+all_items_df = items_df
+items_df = all_items_df[all_items_df["active"] == "Y"].reset_index(drop=True)
+_cats = DEFAULT_CATEGORIES + list(all_items_df["category"]) + (list(hist_df["category"]) if not hist_df.empty else [])
+ALL_CATS = [c for i, c in enumerate(_cats) if c and c not in _cats[:i]]
+CATEGORIES = [c for c in ALL_CATS if c in set(items_df["category"])]
+
 saved_km = max(
     int(odo_df["odometer_km"].max()) if not odo_df.empty else 0,
     int(hist_df["odometer_km"].max()) if not hist_df.empty else 0,
@@ -268,7 +282,7 @@ def save_logs(targets, log_date, km, cost, memo, action="자동", update_baselin
         )
     ws_hist.append_rows(rows)
     if update_baseline:
-        upd = items_df.copy()
+        upd = all_items_df.copy()
         for t in targets:
             m = (upd["item_id"] == t["item_id"]) & (upd["last_km"] <= int(km))
             upd.loc[m, "last_km"] = int(km)
@@ -316,7 +330,7 @@ with st.container(border=True):
         st.toggle("기간(개월)도 함께 반영", value=True, key="use_months",
                   help="끄면 주행거리 기준으로만 상태를 판단합니다.")
 
-tab1, tab2, tab3, tab4 = st.tabs(["🏠 한눈에 보기", "✍️ 기록 입력", "📚 이력", "⚙️ 항목 설정"])
+tab1, tab2, tab3, tab4 = st.tabs(["🏠 한눈에 보기", "✍️ 기록 입력", "📚 이력", "⚙️ 항목·카테고리 관리"])
 
 # ---------- 탭1: 한눈에 보기 ----------
 with tab1:
@@ -421,8 +435,9 @@ with tab3:
         s1.metric("총 정비 건수", f"{len(hist_df):,}건")
         s2.metric("총 정비 비용", fmt_won(total))
 
-        cat_tabs = st.tabs(["전체"] + CATEGORIES)
-        for ct, name in zip(cat_tabs, ["전체"] + CATEGORIES):
+        hist_cats = [c for c in ALL_CATS if c in set(hist_df["category"])]
+        cat_tabs = st.tabs(["전체"] + hist_cats)
+        for ct, name in zip(cat_tabs, ["전체"] + hist_cats):
             with ct:
                 sub = hist_df if name == "전체" else hist_df[hist_df["category"] == name]
                 if sub.empty:
@@ -456,7 +471,7 @@ with tab3:
                     "log_id": st.column_config.TextColumn("기록 ID", disabled=True),
                     "date": st.column_config.TextColumn("일자 (YYYY-MM-DD)"),
                     "odometer_km": st.column_config.NumberColumn("누적 km", min_value=0, step=10, format="%d"),
-                    "category": st.column_config.SelectboxColumn("카테고리", options=CATEGORIES),
+                    "category": st.column_config.SelectboxColumn("카테고리", options=ALL_CATS),
                     "item_name": st.column_config.TextColumn("항목명"),
                     "action_type": st.column_config.SelectboxColumn("구분", options=ACTIONS),
                     "cost": st.column_config.NumberColumn("비용(원)", min_value=0, step=1000, format="%d"),
@@ -477,7 +492,7 @@ with tab3:
                     cl.loc[miss, "log_id"] = [f"LOG_{stamp}_{i}" for i in range(int(miss.sum()))]
                 rewrite(ws_hist, HISTORY_HEADERS, cl)
                 if sync and not cl.empty:
-                    upd = items_df.copy()
+                    upd = all_items_df.copy()
                     for idx, ir in upd.iterrows():
                         m = cl[cl["item_name"] == ir["item_name"]]
                         if not m.empty:
@@ -489,30 +504,90 @@ with tab3:
                 st.success("저장되었습니다.")
                 st.rerun()
 
-# ---------- 탭4: 항목 설정 ----------
+# ---------- 탭4: 항목·카테고리 관리 ----------
 with tab4:
-    st.subheader("항목별 주기(km·개월) 및 마지막 기록 편집")
+    st.subheader("➕ 새 항목 추가")
+    with st.form("new_item_form", clear_on_submit=True):
+        n1, n2 = st.columns(2)
+        new_name = n1.text_input("항목 이름", placeholder="예: 에어컨 가스 점검")
+        cat_choice = n2.selectbox("카테고리", ALL_CATS + [NEW_CAT])
+        new_cat = st.text_input("새 카테고리 이름", placeholder=f"위에서 '{NEW_CAT}'를 골랐을 때만 입력")
+        n3, n4 = st.columns(2)
+        new_km = n3.number_input("교체·점검 주기 (km)", min_value=0, value=10000, step=500, help="0이면 km 기준 없음")
+        new_mo = n4.number_input("교체·점검 주기 (개월)", min_value=0, value=12, step=1, help="0이면 기간 기준 없음")
+        start = st.radio(
+            "마지막으로 한 시점",
+            ["지금부터 시작 (현재 km · 오늘 기준)", "직접 입력 (아래 값 사용)"],
+            horizontal=True,
+        )
+        n5, n6 = st.columns(2)
+        man_km = n5.number_input("직접 입력: 마지막 km", min_value=0, value=0, step=100)
+        man_date = n6.date_input("직접 입력: 마지막 일자", value=date.today())
+        new_note = st.text_input("메모 (선택)")
+
+        if st.form_submit_button("항목 추가", type="primary", use_container_width=True):
+            name = new_name.strip()
+            cat = new_cat.strip() if cat_choice == NEW_CAT else cat_choice
+            if not name:
+                st.warning("항목 이름을 입력해 주세요.")
+            elif not cat:
+                st.warning("새 카테고리 이름을 입력해 주세요.")
+            elif name in set(all_items_df["item_name"]):
+                st.warning("같은 이름의 항목이 이미 있어요. (숨김 처리된 항목일 수 있어요 — 아래 표의 '사용' 체크를 확인하세요)")
+            elif new_km == 0 and new_mo == 0:
+                st.warning("주기(km 또는 개월) 중 하나는 0보다 커야 알림이 가요.")
+            else:
+                if start.startswith("지금부터"):
+                    lk, ld = current_km, date.today().isoformat()
+                else:
+                    lk, ld = int(man_km), man_date.isoformat()
+                row = {
+                    "item_id": f"ITEM_{pd.Timestamp.now().strftime('%Y%m%d%H%M%S')}",
+                    "category": cat, "item_name": name, "interval_km": int(new_km),
+                    "interval_months": int(new_mo), "last_km": lk, "last_date": ld,
+                    "note": new_note.strip(), "active": "Y",
+                }
+                rewrite(ws_items, ITEM_HEADERS, pd.concat([all_items_df, pd.DataFrame([row])], ignore_index=True))
+                fetch_sheet_records.clear()
+                st.toast(f"'{name}' 항목을 추가했어요 ✅")
+                st.rerun()
+
+    st.divider()
+    st.subheader("항목 목록 편집")
+    st.caption("'사용'을 끄면 현황에서만 숨겨지고 지난 이력은 그대로 남아요. 새 카테고리는 위 폼에서 만들 수 있어요.")
+    ed = all_items_df[ITEM_HEADERS].copy()
+    ed["active"] = ed["active"] == "Y"
     edited_items = st.data_editor(
-        items_df[ITEM_HEADERS],
+        ed,
         use_container_width=True,
         hide_index=True,
         num_rows="dynamic",
         column_config={
-            "item_id": st.column_config.TextColumn("ID"),
-            "category": st.column_config.SelectboxColumn("카테고리", options=CATEGORIES),
+            "item_id": st.column_config.TextColumn("ID", disabled=True),
+            "category": st.column_config.SelectboxColumn("카테고리", options=ALL_CATS),
             "item_name": st.column_config.TextColumn("항목명"),
             "interval_km": st.column_config.NumberColumn("기준 주기(km)", min_value=0, step=500, format="%d"),
             "interval_months": st.column_config.NumberColumn("기준(개월)", min_value=0, step=1, format="%d"),
             "last_km": st.column_config.NumberColumn("마지막(km)", min_value=0, step=100, format="%d"),
             "last_date": st.column_config.TextColumn("마지막 일자"),
             "note": st.column_config.TextColumn("메모"),
+            "active": st.column_config.CheckboxColumn("사용", default=True),
         },
     )
-    if st.button("기준 설정 저장", type="primary"):
+    if st.button("항목 변경사항 저장", type="primary"):
         clean = edited_items.dropna(subset=["item_name"]).copy()
         for c in ["interval_km", "interval_months", "last_km"]:
             clean[c] = pd.to_numeric(clean[c], errors="coerce").fillna(0).astype(int)
+        clean["item_id"] = clean["item_id"].fillna("").astype(str)
+        miss = clean["item_id"] == ""
+        if miss.any():
+            stamp = pd.Timestamp.now().strftime("%Y%m%d%H%M%S")
+            clean.loc[miss, "item_id"] = [f"ITEM_{stamp}_{i}" for i in range(int(miss.sum()))]
+        clean["category"] = clean["category"].fillna("").replace("", "기타")
+        clean["last_date"] = clean["last_date"].fillna("").astype(str)
+        clean["note"] = clean["note"].fillna("").astype(str)
+        clean["active"] = clean["active"].map(lambda v: "Y" if (pd.isna(v) or bool(v)) else "N")
         rewrite(ws_items, ITEM_HEADERS, clean)
         fetch_sheet_records.clear()
-        st.success("항목 기준이 반영되었습니다.")
+        st.success("항목 설정이 반영되었습니다.")
         st.rerun()
