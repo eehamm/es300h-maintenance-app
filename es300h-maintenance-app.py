@@ -254,7 +254,21 @@ def build_docx(current_km, status_df, hist_df) -> bytes:
 
 
 # ---------- 데이터 로드 ----------
-st.title("🚗 차량 관리앱")
+st.markdown(
+    """
+<style>
+.block-container{padding-top:3rem !important;padding-bottom:2rem !important;}
+.st-key-hero{padding:0.5rem 0.6rem !important;}
+.st-key-hero [data-testid="stVerticalBlock"]{gap:0.45rem !important;}
+.st-key-hero [data-testid="stHorizontalBlock"]{flex-wrap:nowrap !important;gap:0.5rem !important;}
+.st-key-hero [data-testid="stColumn"],.st-key-hero [data-testid="column"]{min-width:0 !important;width:auto !important;}
+.st-key-hero [data-testid="stColumn"]:nth-child(1),.st-key-hero [data-testid="column"]:nth-child(1){flex:3 1 0 !important;}
+.st-key-hero [data-testid="stColumn"]:nth-child(2),.st-key-hero [data-testid="column"]:nth-child(2){flex:1 1 0 !important;}
+</style>
+<div style="font-size:1.5rem;font-weight:700;margin:0 0 0.5rem 0;">🚗 차량 관리앱</div>
+""",
+    unsafe_allow_html=True,
+)
 
 try:
     fetch_sheet_records()
@@ -303,38 +317,36 @@ def save_logs(targets, log_date, km, cost, memo, action="자동", update_baselin
 
 
 # ---------- 상단: 주행거리 + 요약 ----------
-with st.container(border=True):
-    c_in, c_btn = st.columns([3, 1], vertical_alignment="bottom")
-    c_in.number_input("현재 누적 주행거리 (km)", min_value=0, max_value=999999, step=100, key="km")
+with st.container(border=True, key="hero"):
+    c_in, c_btn = st.columns([3, 1], vertical_alignment="center")
+    c_in.number_input(
+        "현재 누적 주행거리 (km)", min_value=0, max_value=999999, step=100, key="km", label_visibility="collapsed"
+    )
     current_km = int(st.session_state.km)
     dirty = current_km != saved_km
-    if c_btn.button("💾 저장", type="primary", disabled=not dirty, use_container_width=True, key="odo_save_btn"):
+    if c_btn.button("저장", type="primary", disabled=not dirty, use_container_width=True, key="odo_save_btn"):
         ws_odo.append_row([date.today().isoformat(), current_km])
         fetch_sheet_records.clear()
         st.toast("주행거리를 저장했어요 ✅")
         st.rerun()
-    st.caption(f"**{fmt_km(current_km)}** · " + ("⚠️ 저장 안 된 변경이 있어요" if dirty else "저장됨 ✅"))
 
     status_all = build_status_df(items_df, current_km, st.session_state.get("use_months", True))
     over = int((status_all["상태"] == "초과").sum())
     soon = int((status_all["상태"] == "임박").sum())
     ok = int((status_all["상태"] == "양호").sum())
 
-    st.divider()
-    def _stat(label, n, rgb):
+    def _chip(html, bg, flex=1):
         return (
-            f'<div style="flex:1;min-width:0;text-align:center;padding:10px 4px;border-radius:10px;'
-            f'background:rgba({rgb},0.14);">'
-            f'<div style="font-size:0.85rem;white-space:nowrap;">{label}</div>'
-            f'<div style="font-size:1.6rem;font-weight:700;line-height:1.3;">{n}<span style="font-size:0.9rem;font-weight:400;">개</span></div>'
-            f'</div>'
+            f'<div style="flex:{flex};min-width:0;text-align:center;padding:5px 2px;border-radius:8px;'
+            f'background:{bg};font-size:0.8rem;white-space:nowrap;overflow:hidden;">{html}</div>'
         )
 
     st.markdown(
-        '<div style="display:flex;flex-direction:row;flex-wrap:nowrap;gap:8px;">'
-        + _stat("🔴 초과", over, "255,75,75")
-        + _stat("🟠 임박", soon, "255,165,0")
-        + _stat("🟢 양호", ok, "33,195,84")
+        '<div style="display:flex;flex-direction:row;flex-wrap:nowrap;gap:6px;">'
+        + _chip(f"<b>{current_km:,} km</b> {'⚠️' if dirty else '✅'}", "rgba(128,128,128,0.18)", 1.5)
+        + _chip(f"🔴 초과 <b>{over}</b>", "rgba(255,75,75,0.16)")
+        + _chip(f"🟠 임박 <b>{soon}</b>", "rgba(255,165,0,0.16)")
+        + _chip(f"🟢 양호 <b>{ok}</b>", "rgba(33,195,84,0.16)")
         + "</div>",
         unsafe_allow_html=True,
     )
