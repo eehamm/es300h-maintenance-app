@@ -321,7 +321,7 @@ with st.container(border=True):
             fetch_sheet_records.clear()
             st.toast("주행거리를 저장했어요 ✅")
             st.rerun()
-        st.caption("⚠️ 아직 저장 안 된 변경이 있어요" if dirty else f"저장된 값: {fmt_km(saved_km)}")
+        st.caption(f"**{fmt_km(current_km)}** · " + ("⚠️ 아직 저장 안 된 변경이 있어요" if dirty else "저장됨 ✅"))
 
     use_months = st.session_state.get("use_months", True)
     status_all = build_status_df(items_df, current_km, use_months)
@@ -361,6 +361,7 @@ with tab1:
             with c3.popover("✅ 완료 기록", use_container_width=True):
                 st.caption(f"{fmt_km(current_km)} · 오늘({date.today().isoformat()}) 기준으로 저장")
                 qc_cost = st.number_input("비용(원)", min_value=0, step=1000, key=f"qc_cost_{iid}")
+                st.caption(f"= {fmt_won(qc_cost)}")
                 if st.button("저장", key=f"qc_btn_{iid}", type="primary"):
                     target = items_df[items_df["item_id"] == iid].iloc[0]
                     save_logs([target], date.today(), current_km, qc_cost, "")
@@ -444,64 +445,100 @@ def fuel_efficiency(df):
     return pd.DataFrame(segs, columns=["date", "km", "liters", "kmpl"])
 
 
+FUEL_KEYS = ["f_date", "f_km", "f_cost", "f_lit", "f_unit", "f_full", "f_station", "f_memo"]
+
+
+def calc_fuel(cost, lit, unit):
+    """금액·리터·단가 중 2개가 있으면 나머지를 계산."""
+    if cost > 0 and lit > 0:
+        unit = cost / lit
+    elif unit > 0 and lit > 0 and cost == 0:
+        cost = int(round(unit * lit))
+    elif cost > 0 and unit > 0 and lit == 0:
+        lit = cost / unit
+    return cost, lit, unit
+
+
+def submit_fuel():
+    ss = st.session_state
+    cost, lit, unit = calc_fuel(int(ss.f_cost), float(ss.f_lit), float(ss.f_unit))
+    if cost <= 0:
+        ss["fuel_msg"] = ("warn", "금액을 입력하거나, 리터와 단가를 함께 입력해 주세요.")
+        return
+    fid = f"FUEL_{pd.Timestamp.now().strftime('%Y%m%d%H%M%S')}"
+    ws_fuel.append_row(
+        [fid, ss.f_date.isoformat(), int(ss.f_km), cost, round(lit, 2), round(unit, 1),
+         "Y" if ss.f_full else "N", ss.f_station.strip(), ss.f_memo.strip()]
+    )
+    if int(ss.f_km) > saved_km:
+        ws_odo.append_row([date.today().isoformat(), int(ss.f_km)])
+    if int(ss.f_km) > int(ss.km):
+        ss.km = int(ss.f_km)
+    fetch_sheet_records.clear()
+    for k in FUEL_KEYS:
+        ss.pop(k, None)
+    ss["fuel_msg"] = ("ok", "주유 기록 저장 완료 ⛽")
+
+
 with tab_fuel:
     st.subheader("⛽ 주유 기록")
     st.caption("금액·리터·단가 중 2개만 넣으면 나머지는 자동 계산돼요. 리터 없이 금액만 넣어도 저장돼요 (연비 계산에서만 제외).")
-    with st.form("fuel_form", clear_on_submit=True):
-        a1, a2 = st.columns(2)
-        f_date = a1.date_input("주유 일자", value=date.today())
-        f_km = a2.number_input("현재 누적 km", min_value=0, value=current_km, step=100)
-        b1, b2, b3 = st.columns(3)
-        f_cost = b1.number_input("총 금액(원)", min_value=0, value=0, step=1000)
-        f_lit = b2.number_input("주유량(L)", min_value=0.0, value=0.0, step=0.1, format="%.2f")
-        f_unit = b3.number_input("리터당 단가(원)", min_value=0, value=0, step=10)
-        c1, c2 = st.columns([1, 2])
-        f_full = c1.checkbox("가득 주유", value=True, help="연비는 '가득 주유' 기록 사이의 거리와 주유량으로 계산해요.")
-        f_station = c2.text_input("주유소 (선택)")
-        f_memo = st.text_input("메모 (선택)", key="fuel_memo")
-        if st.form_submit_button("💾 주유 기록 저장", type="primary", use_container_width=True):
-            cost, lit, unit = int(f_cost), float(f_lit), float(f_unit)
-            if cost > 0 and lit > 0:
-                unit = cost / lit
-            elif unit > 0 and lit > 0 and cost == 0:
-                cost = int(round(unit * lit))
-            elif cost > 0 and unit > 0 and lit == 0:
-                lit = cost / unit
-            if cost <= 0:
-                st.warning("금액을 입력하거나, 리터와 단가를 함께 입력해 주세요.")
-            else:
-                fid = f"FUEL_{pd.Timestamp.now().strftime('%Y%m%d%H%M%S')}"
-                ws_fuel.append_row(
-                    [fid, f_date.isoformat(), int(f_km), cost, round(lit, 2), round(unit, 1),
-                     "Y" if f_full else "N", f_station.strip(), f_memo.strip()]
-                )
-                if int(f_km) > saved_km:
-                    ws_odo.append_row([date.today().isoformat(), int(f_km)])
-                fetch_sheet_records.clear()
-                st.toast("주유 기록 저장 완료 ⛽")
-                st.rerun()
+    a1, a2 = st.columns(2)
+    a1.date_input("주유 일자", value=date.today(), key="f_date")
+    a2.number_input("현재 누적 km", min_value=0, value=current_km, step=100, key="f_km")
+    a2.caption(f"= {fmt_km(st.session_state.f_km)}")
+    b1, b2, b3 = st.columns(3)
+    b1.number_input("총 금액(원)", min_value=0, value=0, step=1000, key="f_cost")
+    b1.caption(f"= {fmt_won(st.session_state.f_cost)}")
+    b2.number_input("주유량(L)", min_value=0.0, value=0.0, step=0.1, format="%.2f", key="f_lit")
+    b3.number_input("리터당 단가(원)", min_value=0, value=0, step=10, key="f_unit")
+    b3.caption(f"= {int(st.session_state.f_unit):,}원/L")
+    c1, c2 = st.columns([1, 2])
+    c1.checkbox("가득 주유", value=True, key="f_full", help="연비는 '가득 주유' 기록 사이의 거리와 주유량으로 계산해요.")
+    c2.text_input("주유소 (선택)", key="f_station")
+    st.text_input("메모 (선택)", key="f_memo")
+    _c, _l, _u = calc_fuel(int(st.session_state.f_cost), float(st.session_state.f_lit), float(st.session_state.f_unit))
+    if _c > 0 and _l > 0:
+        st.info(f"계산 결과: {fmt_won(_c)} · {_l:,.2f} L · {_u:,.0f}원/L")
+    st.button("💾 주유 기록 저장", type="primary", use_container_width=True, on_click=submit_fuel)
+    _msg = st.session_state.pop("fuel_msg", None)
+    if _msg:
+        (st.success if _msg[0] == "ok" else st.warning)(_msg[1])
 
     st.divider()
     if fuel_df.empty:
         st.info("아직 주유 기록이 없어요. 위에서 첫 기록을 추가해 보세요.")
     else:
         segs = fuel_efficiency(fuel_df)
-        ym = date.today().strftime("%Y-%m")
-        last_ym = str(pd.Period(ym, "M") - 1)
-        month_key = fuel_df["date"].str[:7]
-        this_cost = int(fuel_df.loc[month_key == ym, "total_cost"].sum())
-        last_cost = int(fuel_df.loc[month_key == last_ym, "total_cost"].sum())
+        valid = fuel_df[fuel_df["date"].str.match(r"^\d{4}-\d{2}")].copy()
+        valid["월"] = valid["date"].str[:7]
+        valid["연도"] = valid["date"].str[:4]
+        cur_p = pd.Period(date.today().strftime("%Y-%m"), "M")
+        ym, last_ym = str(cur_p), str(cur_p - 1)
+        by_month = valid.groupby("월")["total_cost"].sum()
+        this_cost, last_cost = int(by_month.get(ym, 0)), int(by_month.get(last_ym, 0))
+        sum12 = int(by_month[(by_month.index >= str(cur_p - 11)) & (by_month.index <= ym)].sum())
+        first_p = pd.Period(valid["월"].min(), "M") if not valid.empty else cur_p
+        n12 = max(1, cur_p.ordinal - max(first_p, cur_p - 11).ordinal + 1)
+        year_sum = int(valid.loc[valid["연도"] == ym[:4], "total_cost"].sum())
+
         asc = fuel_df.sort_values(["date", "odometer_km"])
         span = int(asc["odometer_km"].max() - asc["odometer_km"].min())
         per_km = asc.iloc[1:]["total_cost"].sum() / span if (span > 0 and len(asc) > 1) else None
         avg = segs["km"].sum() / segs["liters"].sum() if not segs.empty else None
+        since = max(0, current_km - int(asc["odometer_km"].iloc[-1]))
 
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("평균 연비", f"{avg:.1f} km/L" if avg else "-")
         m2.metric("최근 연비", f"{segs['kmpl'].iloc[-1]:.1f} km/L" if not segs.empty else "-")
-        m3.metric("이번 달 주유비", fmt_won(this_cost),
+        m3.metric("km당 주유비", f"{per_km:,.0f}원/km" if per_km else "-")
+        m4.metric("마지막 주유 후 주행", fmt_km(since))
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("이번 달 주유비", fmt_won(this_cost),
                   delta=f"{this_cost - last_cost:+,}원 (지난달 대비)" if last_cost else None, delta_color="inverse")
-        m4.metric("km당 주유비", f"{per_km:,.0f}원/km" if per_km else "-")
+        k2.metric("최근 12개월 주유비", fmt_won(sum12))
+        k3.metric(f"{ym[:4]}년 누계", fmt_won(year_sum))
+        k4.metric("월 평균 (최근 12개월)", fmt_won(int(sum12 / n12)))
 
         maint_month = 0
         if not hist_df.empty:
@@ -512,15 +549,62 @@ with tab_fuel:
             st.caption(f"리터 미입력 {missing}건은 연비 계산에서 제외돼요 (주유비 합계에는 포함).")
         if segs.empty:
             st.caption("연비는 '가득 주유'를 리터 수와 함께 2번 이상 기록하면 계산돼요.")
+        elif len(segs) > 1:
+            st.markdown("**연비 추이 (km/L)**")
+            st.line_chart(segs.assign(회차=range(1, len(segs) + 1)).set_index("회차")["kmpl"])
 
-        g1, g2 = st.columns(2)
-        with g1:
-            st.markdown("**월별 주유비**")
-            st.bar_chart(fuel_df.assign(월=month_key).groupby("월")["total_cost"].sum())
-        with g2:
-            if not segs.empty:
-                st.markdown("**연비 추이 (km/L)**")
-                st.line_chart(segs.assign(회차=range(1, len(segs) + 1)).set_index("회차")["kmpl"])
+        st.markdown("**📊 기간별 주유비**")
+        t_m, t_y = st.tabs(["월별", "연도별"])
+        agg = valid.groupby("월").agg(횟수=("fuel_id", "count"), 금액=("total_cost", "sum"), 주유량=("liters", "sum"))
+        if agg.empty:
+            with t_m:
+                st.caption("날짜 형식(YYYY-MM-DD)이 올바른 기록이 없어요.")
+        else:
+            agg = agg.reindex(
+                pd.period_range(agg.index.min(), max(agg.index.max(), ym), freq="M").astype(str), fill_value=0
+            )
+            agg["전월 대비"] = agg["금액"].diff()
+            with t_m:
+                st.bar_chart(agg["금액"])
+                mt = agg.sort_index(ascending=False)
+                st.dataframe(
+                    pd.DataFrame(
+                        {
+                            "월": list(mt.index),
+                            "횟수": mt["횟수"].map(lambda v: f"{int(v)}회").values,
+                            "주유비": mt["금액"].map(fmt_won).values,
+                            "전월 대비": mt["전월 대비"].map(lambda v: "-" if pd.isna(v) else f"{int(v):+,}원").values,
+                            "주유량(입력분)": mt["주유량"].map(lambda v: f"{v:,.1f} L" if v > 0 else "-").values,
+                        }
+                    ),
+                    use_container_width=True,
+                    hide_index=True,
+                )
+            yr = valid.groupby("연도").agg(횟수=("fuel_id", "count"), 금액=("total_cost", "sum"), 주유량=("liters", "sum")).sort_index()
+            avgs = []
+            for y in yr.index:
+                s_p = max(first_p, pd.Period(f"{y}-01", "M"))
+                e_p = min(pd.Period(f"{y}-12", "M"), cur_p)
+                avgs.append(int(yr.loc[y, "금액"] / max(1, e_p.ordinal - s_p.ordinal + 1)))
+            yr["월평균"] = avgs
+            yr["전년 대비"] = yr["금액"].diff()
+            with t_y:
+                st.bar_chart(yr["금액"])
+                yt = yr.sort_index(ascending=False)
+                st.dataframe(
+                    pd.DataFrame(
+                        {
+                            "연도": [f"{y}년" for y in yt.index],
+                            "횟수": yt["횟수"].map(lambda v: f"{int(v)}회").values,
+                            "연 주유비": yt["금액"].map(fmt_won).values,
+                            "월평균": yt["월평균"].map(fmt_won).values,
+                            "전년 대비": yt["전년 대비"].map(lambda v: "-" if pd.isna(v) else f"{int(v):+,}원").values,
+                        }
+                    ),
+                    use_container_width=True,
+                    hide_index=True,
+                )
+                st.caption("월평균은 첫 기록 월부터(올해는 이번 달까지) 개월 수로 나눈 값이에요.")
 
         st.markdown("**주유 내역**")
         fd = fuel_df.sort_values(["date", "odometer_km"], ascending=False)
@@ -552,10 +636,10 @@ with tab_fuel:
                 column_config={
                     "fuel_id": st.column_config.TextColumn("ID", disabled=True),
                     "date": st.column_config.TextColumn("일자 (YYYY-MM-DD)"),
-                    "odometer_km": st.column_config.NumberColumn("누적 km", min_value=0, step=10, format="%d"),
-                    "total_cost": st.column_config.NumberColumn("금액(원)", min_value=0, step=1000, format="%d"),
+                    "odometer_km": st.column_config.NumberColumn("누적 km", min_value=0, step=10, format="localized"),
+                    "total_cost": st.column_config.NumberColumn("금액(원)", min_value=0, step=1000, format="localized"),
                     "liters": st.column_config.NumberColumn("주유량(L)", min_value=0.0, step=0.1, format="%.2f"),
-                    "unit_price": st.column_config.NumberColumn("단가(원/L)", min_value=0.0, step=10.0, format="%.0f"),
+                    "unit_price": st.column_config.NumberColumn("단가(원/L)", min_value=0.0, step=10.0, format="localized"),
                     "full_tank": st.column_config.CheckboxColumn("가득"),
                     "station": st.column_config.TextColumn("주유소"),
                     "memo": st.column_config.TextColumn("메모"),
@@ -641,11 +725,11 @@ with tab3:
                 column_config={
                     "log_id": st.column_config.TextColumn("기록 ID", disabled=True),
                     "date": st.column_config.TextColumn("일자 (YYYY-MM-DD)"),
-                    "odometer_km": st.column_config.NumberColumn("누적 km", min_value=0, step=10, format="%d"),
+                    "odometer_km": st.column_config.NumberColumn("누적 km", min_value=0, step=10, format="localized"),
                     "category": st.column_config.SelectboxColumn("카테고리", options=ALL_CATS),
                     "item_name": st.column_config.TextColumn("항목명"),
                     "action_type": st.column_config.SelectboxColumn("구분", options=ACTIONS),
-                    "cost": st.column_config.NumberColumn("비용(원)", min_value=0, step=1000, format="%d"),
+                    "cost": st.column_config.NumberColumn("비용(원)", min_value=0, step=1000, format="localized"),
                     "memo": st.column_config.TextColumn("메모"),
                 },
             )
@@ -737,9 +821,9 @@ with tab4:
             "item_id": st.column_config.TextColumn("ID", disabled=True),
             "category": st.column_config.SelectboxColumn("카테고리", options=ALL_CATS),
             "item_name": st.column_config.TextColumn("항목명"),
-            "interval_km": st.column_config.NumberColumn("기준 주기(km)", min_value=0, step=500, format="%d"),
-            "interval_months": st.column_config.NumberColumn("기준(개월)", min_value=0, step=1, format="%d"),
-            "last_km": st.column_config.NumberColumn("마지막(km)", min_value=0, step=100, format="%d"),
+            "interval_km": st.column_config.NumberColumn("기준 주기(km)", min_value=0, step=500, format="localized"),
+            "interval_months": st.column_config.NumberColumn("기준(개월)", min_value=0, step=1, format="localized"),
+            "last_km": st.column_config.NumberColumn("마지막(km)", min_value=0, step=100, format="localized"),
             "last_date": st.column_config.TextColumn("마지막 일자"),
             "note": st.column_config.TextColumn("메모"),
             "active": st.column_config.CheckboxColumn("사용", default=True),
