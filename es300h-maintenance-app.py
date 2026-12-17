@@ -257,7 +257,7 @@ def build_docx(current_km, status_df, hist_df) -> bytes:
 st.markdown(
     """
 <style>
-.block-container{padding-top:3rem !important;padding-bottom:2rem !important;}
+.block-container{padding-top:4.5rem !important;padding-bottom:2rem !important;}
 .st-key-hero{padding:0.5rem 0.6rem !important;}
 .st-key-hero [data-testid="stVerticalBlock"]{gap:0.45rem !important;}
 .st-key-hero [data-testid="stHorizontalBlock"]{flex-wrap:nowrap !important;gap:0.5rem !important;}
@@ -341,14 +341,13 @@ with st.container(border=True, key="hero"):
             f'background:{bg};font-size:0.8rem;white-space:nowrap;overflow:hidden;">{html}</div>'
         )
 
-    st.markdown(
+    st.html(
         '<div style="display:flex;flex-direction:row;flex-wrap:nowrap;gap:6px;">'
         + _chip(f"<b>{current_km:,} km</b> {'⚠️' if dirty else '✅'}", "rgba(128,128,128,0.18)", 1.5)
         + _chip(f"🔴 초과 <b>{over}</b>", "rgba(255,75,75,0.16)")
         + _chip(f"🟠 임박 <b>{soon}</b>", "rgba(255,165,0,0.16)")
         + _chip(f"🟢 양호 <b>{ok}</b>", "rgba(33,195,84,0.16)")
         + "</div>",
-        unsafe_allow_html=True,
     )
 
 tab1, tab2, tab_fuel, tab3, tab4 = st.tabs(["🏠 한눈에 보기", "✍️ 기록 입력", "⛽ 주유", "📚 이력", "⚙️ 항목·카테고리 관리"])
