@@ -321,10 +321,23 @@ with st.container(border=True):
     ok = int((status_all["상태"] == "양호").sum())
 
     st.divider()
-    m1, m2, m3 = st.columns(3)
-    m1.metric("🔴 초과", f"{over}개")
-    m2.metric("🟠 임박", f"{soon}개")
-    m3.metric("🟢 양호", f"{ok}개")
+    def _stat(label, n, rgb):
+        return (
+            f'<div style="flex:1;min-width:0;text-align:center;padding:10px 4px;border-radius:10px;'
+            f'background:rgba({rgb},0.14);">'
+            f'<div style="font-size:0.85rem;white-space:nowrap;">{label}</div>'
+            f'<div style="font-size:1.6rem;font-weight:700;line-height:1.3;">{n}<span style="font-size:0.9rem;font-weight:400;">개</span></div>'
+            f'</div>'
+        )
+
+    st.markdown(
+        '<div style="display:flex;flex-direction:row;flex-wrap:nowrap;gap:8px;">'
+        + _stat("🔴 초과", over, "255,75,75")
+        + _stat("🟠 임박", soon, "255,165,0")
+        + _stat("🟢 양호", ok, "33,195,84")
+        + "</div>",
+        unsafe_allow_html=True,
+    )
 
 tab1, tab2, tab_fuel, tab3, tab4 = st.tabs(["🏠 한눈에 보기", "✍️ 기록 입력", "⛽ 주유", "📚 이력", "⚙️ 항목·카테고리 관리"])
 
