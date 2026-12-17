@@ -308,7 +308,7 @@ with st.container(border=True):
     c_in.number_input("현재 누적 주행거리 (km)", min_value=0, max_value=999999, step=100, key="km")
     current_km = int(st.session_state.km)
     dirty = current_km != saved_km
-    if c_btn.button("💾 저장", type="primary", disabled=not dirty, use_container_width=True):
+    if c_btn.button("💾 저장", type="primary", disabled=not dirty, use_container_width=True, key="odo_save_btn"):
         ws_odo.append_row([date.today().isoformat(), current_km])
         fetch_sheet_records.clear()
         st.toast("주행거리를 저장했어요 ✅")
@@ -478,7 +478,7 @@ with tab_fuel:
         r3[1].text_input("메모", placeholder="선택 입력", key="f_memo")
         r4 = st.columns([1, 2], vertical_alignment="center")
         r4[0].checkbox("가득 주유", value=True, key="f_full")
-        r4[1].button("💾 저장", type="primary", use_container_width=True, on_click=submit_fuel)
+        r4[1].button("💾 저장", type="primary", use_container_width=True, on_click=submit_fuel, key="fuel_add_btn")
     _msg = st.session_state.pop("fuel_msg", None)
     if _msg:
         (st.success if _msg[0] == "ok" else st.warning)(_msg[1])
