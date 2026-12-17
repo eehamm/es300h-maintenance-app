@@ -304,37 +304,27 @@ def save_logs(targets, log_date, km, cost, memo, action="자동", update_baselin
 
 # ---------- 상단: 주행거리 + 요약 ----------
 with st.container(border=True):
-    left, right = st.columns([2, 3])
-    with left:
-        st.number_input("현재 누적 주행거리 (km)", min_value=0, max_value=999999, step=100, key="km")
-        current_km = int(st.session_state.km)
-        dirty = current_km != saved_km
-        if st.button("💾 주행거리 저장", type="primary", disabled=not dirty, use_container_width=True):
-            ws_odo.append_row([date.today().isoformat(), current_km])
-            fetch_sheet_records.clear()
-            st.toast("주행거리를 저장했어요 ✅")
-            st.rerun()
-        st.caption(f"**{fmt_km(current_km)}** · " + ("⚠️ 아직 저장 안 된 변경이 있어요" if dirty else "저장됨 ✅"))
+    c_in, c_btn = st.columns([3, 1], vertical_alignment="bottom")
+    c_in.number_input("현재 누적 주행거리 (km)", min_value=0, max_value=999999, step=100, key="km")
+    current_km = int(st.session_state.km)
+    dirty = current_km != saved_km
+    if c_btn.button("💾 저장", type="primary", disabled=not dirty, use_container_width=True):
+        ws_odo.append_row([date.today().isoformat(), current_km])
+        fetch_sheet_records.clear()
+        st.toast("주행거리를 저장했어요 ✅")
+        st.rerun()
+    st.caption(f"**{fmt_km(current_km)}** · " + ("⚠️ 저장 안 된 변경이 있어요" if dirty else "저장됨 ✅"))
 
-    use_months = st.session_state.get("use_months", True)
-    status_all = build_status_df(items_df, current_km, use_months)
+    status_all = build_status_df(items_df, current_km, st.session_state.get("use_months", True))
     over = int((status_all["상태"] == "초과").sum())
     soon = int((status_all["상태"] == "임박").sum())
     ok = int((status_all["상태"] == "양호").sum())
 
-    with right:
-        m1, m2, m3 = st.columns(3)
-        m1.metric("🔴 초과", f"{over}개")
-        m2.metric("🟠 임박", f"{soon}개")
-        m3.metric("🟢 양호", f"{ok}개")
-        if over:
-            st.error(f"교체·점검 시기가 지난 항목이 {over}개 있어요. 아래 '지금 할 일'을 확인하세요.")
-        elif soon:
-            st.warning(f"곧 점검할 항목이 {soon}개 있어요.")
-        else:
-            st.success("모든 항목이 양호해요 👍")
-        st.toggle("기간(개월)도 함께 반영", value=True, key="use_months",
-                  help="끄면 주행거리 기준으로만 상태를 판단합니다.")
+    st.divider()
+    m1, m2, m3 = st.columns(3)
+    m1.metric("🔴 초과", f"{over}개")
+    m2.metric("🟠 임박", f"{soon}개")
+    m3.metric("🟢 양호", f"{ok}개")
 
 tab1, tab2, tab_fuel, tab3, tab4 = st.tabs(["🏠 한눈에 보기", "✍️ 기록 입력", "⛽ 주유", "📚 이력", "⚙️ 항목·카테고리 관리"])
 
@@ -834,3 +824,7 @@ with tab4:
         fetch_sheet_records.clear()
         st.success("항목 설정이 반영되었습니다.")
         st.rerun()
+
+    st.divider()
+    st.toggle("상태 판단에 기간(개월)도 반영", value=True, key="use_months",
+              help="끄면 주행거리 기준으로만 초과·임박을 판단합니다.")
