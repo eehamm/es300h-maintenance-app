@@ -9,7 +9,7 @@ from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.shared import Pt
 from google.oauth2.service_account import Credentials
 
-st.set_page_config(page_title="ES300h 정비·관리", page_icon="🚗", layout="wide")
+st.set_page_config(page_title="차량 관리앱", page_icon="🚗", layout="wide")
 
 SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
@@ -254,7 +254,7 @@ def build_docx(current_km, status_df, hist_df) -> bytes:
 
 
 # ---------- 데이터 로드 ----------
-st.title("🚗 ES300h 정비·관리")
+st.title("🚗 차량 관리앱")
 
 try:
     fetch_sheet_records()
@@ -278,10 +278,6 @@ saved_km = max(
 )
 if "km" not in st.session_state:
     st.session_state.km = saved_km
-
-
-def add_km(n):
-    st.session_state.km = min(999999, int(st.session_state.km) + n)
 
 
 def save_logs(targets, log_date, km, cost, memo, action="자동", update_baseline=True):
@@ -311,9 +307,6 @@ with st.container(border=True):
     left, right = st.columns([2, 3])
     with left:
         st.number_input("현재 누적 주행거리 (km)", min_value=0, max_value=999999, step=100, key="km")
-        qcols = st.columns(4)
-        for col, n in zip(qcols, [100, 500, 1000, 5000]):
-            col.button(f"+{n:,}", on_click=add_km, args=(n,), key=f"add{n}", use_container_width=True)
         current_km = int(st.session_state.km)
         dirty = current_km != saved_km
         if st.button("💾 주행거리 저장", type="primary", disabled=not dirty, use_container_width=True):
@@ -461,7 +454,7 @@ def calc_fuel(cost, lit, unit):
 
 def submit_fuel():
     ss = st.session_state
-    cost, lit, unit = calc_fuel(int(ss.f_cost), float(ss.f_lit), float(ss.f_unit))
+    cost, lit, unit = calc_fuel(int(ss.f_cost or 0), float(ss.f_lit or 0), float(ss.f_unit or 0))
     if cost <= 0:
         ss["fuel_msg"] = ("warn", "금액을 입력하거나, 리터와 단가를 함께 입력해 주세요.")
         return
@@ -482,25 +475,20 @@ def submit_fuel():
 
 with tab_fuel:
     st.subheader("⛽ 주유 기록")
-    st.caption("금액·리터·단가 중 2개만 넣으면 나머지는 자동 계산돼요. 리터 없이 금액만 넣어도 저장돼요 (연비 계산에서만 제외).")
-    a1, a2 = st.columns(2)
-    a1.date_input("주유 일자", value=date.today(), key="f_date")
-    a2.number_input("현재 누적 km", min_value=0, value=current_km, step=100, key="f_km")
-    a2.caption(f"= {fmt_km(st.session_state.f_km)}")
-    b1, b2, b3 = st.columns(3)
-    b1.number_input("총 금액(원)", min_value=0, value=0, step=1000, key="f_cost")
-    b1.caption(f"= {fmt_won(st.session_state.f_cost)}")
-    b2.number_input("주유량(L)", min_value=0.0, value=0.0, step=0.1, format="%.2f", key="f_lit")
-    b3.number_input("리터당 단가(원)", min_value=0, value=0, step=10, key="f_unit")
-    b3.caption(f"= {int(st.session_state.f_unit):,}원/L")
-    c1, c2 = st.columns([1, 2])
-    c1.checkbox("가득 주유", value=True, key="f_full", help="연비는 '가득 주유' 기록 사이의 거리와 주유량으로 계산해요.")
-    c2.text_input("주유소 (선택)", key="f_station")
-    st.text_input("메모 (선택)", key="f_memo")
-    _c, _l, _u = calc_fuel(int(st.session_state.f_cost), float(st.session_state.f_lit), float(st.session_state.f_unit))
-    if _c > 0 and _l > 0:
-        st.info(f"계산 결과: {fmt_won(_c)} · {_l:,.2f} L · {_u:,.0f}원/L")
-    st.button("💾 주유 기록 저장", type="primary", use_container_width=True, on_click=submit_fuel)
+    with st.container(border=True):
+        r1 = st.columns(2)
+        r1[0].date_input("일자", value=date.today(), key="f_date")
+        r1[1].number_input("누적 km", min_value=0, value=current_km, step=100, key="f_km")
+        r2 = st.columns(3)
+        r2[0].number_input("금액(원)", min_value=0, value=None, step=1000, placeholder="예: 65000", key="f_cost")
+        r2[1].number_input("주유량(L)", min_value=0.0, value=None, step=0.1, format="%.2f", placeholder="예: 38.5", key="f_lit")
+        r2[2].number_input("단가(원/L)", min_value=0, value=None, step=10, placeholder="자동 계산", key="f_unit")
+        r3 = st.columns(2)
+        r3[0].text_input("주유소", placeholder="선택 입력", key="f_station")
+        r3[1].text_input("메모", placeholder="선택 입력", key="f_memo")
+        r4 = st.columns([1, 2], vertical_alignment="center")
+        r4[0].checkbox("가득 주유", value=True, key="f_full")
+        r4[1].button("💾 저장", type="primary", use_container_width=True, on_click=submit_fuel)
     _msg = st.session_state.pop("fuel_msg", None)
     if _msg:
         (st.success if _msg[0] == "ok" else st.warning)(_msg[1])
